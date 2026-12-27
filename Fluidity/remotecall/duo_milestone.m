@@ -12,6 +12,7 @@
 #import <pthread.h>
 #import <stdarg.h>
 #import <stdio.h>
+#import <stdlib.h>
 #import <stdatomic.h>
 #import <sys/proc.h>
 #import <sys/sysctl.h>
@@ -551,7 +552,7 @@ static BOOL RCResolveProcByPID(pid_t wanted, uint64_t slide,
     }
     uint64_t table = descriptor | UINT64_C(0x00ff000000000000);
     uint64_t index = RCPIDHash((uint32_t)wanted) & (uint32_t)mask;
-    if (!RCIsKernelPointer(table) || index + 5 > mask) {
+    if (!RCIsKernelPointer(table) || index > mask) {
         if (error) *error = RCError(23, @"unsafe PID hash bucket");
         return NO;
     }
@@ -611,6 +612,29 @@ static BOOL RCResolveProcByName(const char *wanted, uint64_t slide,
     if (error) *error = RCError(24, [NSString stringWithFormat:
         @"process %s was absent from allproc", wanted]);
     return NO;
+}
+
+static pid_t RCDiscoverProcessPID(const char *wanted) {
+    if (!wanted || !*wanted) return -1;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t size = 0;
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) != 0 || size == 0) return -1;
+    struct kinfo_proc *procs = malloc(size);
+    if (!procs) return -1;
+    pid_t found = -1;
+    if (sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
+        size_t count = size / sizeof(*procs);
+        for (size_t i = 0; i < count; ++i) {
+            char comm[17] = {0};
+            strncpy(comm, procs[i].kp_proc.p_comm, sizeof(comm) - 1);
+            if (strcmp(comm, wanted) == 0) {
+                found = procs[i].kp_proc.p_pid;
+                break;
+            }
+        }
+    }
+    free(procs);
+    return found;
 }
 
 static pid_t RCTargetPIDFromArguments(void) {
@@ -2558,6 +2582,15 @@ static BOOL RCRunDuoRemoteCall(const RCDuoAnimSpeedOptions *animOptions,
           requestedTargetName, info.kernelSlide);
     if (progress) progress(0);
     pid_t springBoardPID = RCTargetPIDFromArguments();
+    if (springBoardPID <= 1) {
+        pid_t discoveredPID = RCDiscoverProcessPID(requestedTargetName);
+        RCLog(logger, @"RC DUO TARGET_PID name=%s pid=%d source=sysctl",
+              requestedTargetName, discoveredPID);
+        if (discoveredPID > 1) springBoardPID = discoveredPID;
+    } else {
+        RCLog(logger, @"RC DUO TARGET_PID name=%s pid=%d source=argument",
+              requestedTargetName, springBoardPID);
+    }
     if (!RCReadSessionBegin(&operationError,
                             @"remote-call discovery")) goto cleanup;
     readSessionOpen = YES;
@@ -2588,12 +2621,16 @@ static BOOL RCRunDuoRemoteCall(const RCDuoAnimSpeedOptions *animOptions,
 
     char targetName[17] = {0};
     if (!RCRead(targetProc + o->proc_name, targetName, sizeof(targetName) - 1,
-                &operationError, @"target proc name") ||
-        strcmp(targetName, requestedTargetName) != 0) {
-        if (!operationError) operationError = RCError(40,
+                &operationError, @"target proc name")) {
+        goto cleanup;
+    }
+    RCLog(logger, @"RC DUO TARGET_NAME proc=0x%016llx name=%s expected=%s offset=0x%x",
+          targetProc, targetName, requestedTargetName, o->proc_name);
+    if (strcmp(targetName, requestedTargetName) != 0) {
+        operationError = RCError(40,
             [NSString stringWithFormat:
-                @"kernel PID hash did not resolve %s",
-                requestedTargetName]);
+                @"kernel PID hash did not resolve %s (got %s)",
+                requestedTargetName, targetName]);
         goto cleanup;
     }
     targetListHead = targetTask + o->task_threads;
