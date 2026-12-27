@@ -6,6 +6,16 @@
 
 static KRWContext *gContext;
 static krw_log_block_t gLogger;
+
+/* Used by transport.m so ANE throttle/retry diagnostics reach Fluidity.log. */
+void KRWTransportLog(NSString *line) {
+    if (line.length == 0) return;
+    if (gLogger) {
+        gLogger(line);
+    } else {
+        fprintf(stderr, "%s\n", line.UTF8String ?: "");
+    }
+}
 static NSString *gLastError = @"";
 static const NSTimeInterval KRWDeinitQuiesceTimeout = 180.0;
 static BOOL KRWSkipsBulkReadSession(void);
