@@ -7,7 +7,7 @@
 - 系统：iOS 27.0.1
 - 精确 Build：`24A446`
 - XNU：`xnu-13432.2.10~2`
-- 状态：**静态推导 candidate，尚未真机验证**
+- 状态：**静态推导 candidate；GitHub Intel 云编译已通过，尚未真机验证**
 - 内核 SHA-256：`fa07057bf34f33af1ec26681ad0c87c13e5aaa548a300740eddb0e92876e5f95`
 
 只会在 `hw.machine=iPhone17,1` 且 `kern.osversion=24A446` 时启用。其他机型、27.0、27.0 beta 或其他 Build 不会共用这张表。
@@ -26,6 +26,9 @@
    - 新增 subtype 9 载体。
 4. `Fluidity.xcodeproj/project.pbxproj`
    - 将两个新 HWX 文件加入 Resources build phase。
+5. `sources/krw/krw.m`
+   - 为旧 SDK 云编译增加固定 104 字（416 字节）、8 字节对齐的 `HOST_VM_INFO64` 目标缓冲区。
+   - 两个调用点均使用目标 ABI，不依赖构建机 SDK 的较短结构体，也没有删除溢出保护。
 
 ## KRW / ANE 关键地址
 
@@ -111,7 +114,7 @@ HWX 模板：
 | `ipc_entry_size` | `0x18` |
 | `ipc_port_kobject` | `0x50` |
 
-代码内另外保留了已推导但当前 RemoteCall 路径未使用的 `vm_map` / `pmap` 字段。其余未证明且未使用字段保持零，后续若新增访问代码，必须先从同一 kernelcache 推导，不能直接复用参考机型。
+代码内另外保留了已推导但当前 RemoteCall 路径未使用的 `vm_map` / `pmap` 字段。报告中的 `base` / `proc_ro_task` 是推导记录；上游 `KRWDuoRemoteCallOffsets` 不含这两个字段，因此未把它们强行加入运行时分发表。其余未证明且未使用字段保持零，后续若新增访问代码，必须先从同一 kernelcache 推导，不能直接复用参考机型。
 
 ## 交叉验证证据
 
@@ -130,13 +133,22 @@ HWX 模板：
 
 仓库包含 `.github/workflows/build-ipa.yml`：
 
-- Runner：`xcode-27`；固定 `Xcode 27.2`。
-- `Release / generic iOS / arm64e` 构建，不读取任何 Apple 证书或签名密钥。
+- Runner：`macos-26-intel`（x86_64）；本次实际使用 Xcode 26.6 / iPhoneOS 26.5 SDK。
+- 目标仍是 `Release / generic iOS / arm64e`，不读取任何 Apple 证书或签名密钥。
 - 构建后检查两个 subtype 9 HWX 文件确实进入 `.app`。
 - Actions Artifact 名：`Fluidity-iPhone16Pro-27.0.1-unsigned`。
 - 产物为未签名 IPA 和对应 SHA-256，保留 14 天；安装前仍需用你自己的侧载/签名工具处理。
 
-在 GitHub 仓库的 Actions 页面选择 **Build Fluidity IPA → Run workflow** 即可手动编译。首次推送包含工作流的提交也会触发。
+在 GitHub 仓库的 Actions 页面选择 **Build Fluidity IPA → Run workflow** 即可手动编译。推送源码、资源或工作流的修改也会触发。
+
+### 已完成的构建
+
+- Actions Run：`52087738397`，全部步骤成功。
+- 构建提交：`19a84d32436ecabc1be3e88f24ee6089cb93d4de`。
+- IPA：`Fluidity-iPhone16Pro-27.0.1-unsigned.ipa`，2,255,616 字节。
+- IPA SHA-256：`46b8b12bf9901d62d0b8c17ca70585b544a34f208973d33aa934ed7f00387b37`。
+- 下载后复核：SHA-256 与 Artifact 校验文件一致；可执行文件是 thin Mach-O `arm64e`（CPU subtype `0x80000002`）；两个 subtype 9 HWX 的哈希均一致。
+- 不包含 `embedded.mobileprovision`，因此它不是已签名、可直接安装的版本。
 
 ## 本地构建与首次验证
 
