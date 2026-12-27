@@ -29,6 +29,10 @@
 5. `sources/krw/krw.m`
    - 为旧 SDK 云编译增加固定 104 字（416 字节）、8 字节对齐的 `HOST_VM_INFO64` 目标缓冲区。
    - 两个调用点均使用目标 ABI，不依赖构建机 SDK 的较短结构体，也没有删除溢出保护。
+6. `resources/kernelcache.iphone17,1-24A446`
+   - 内置官方 IPSW 中提取的精确 IM4P，大小 23,406,343 字节，SHA-256 为 `b0a7f12c8e859c9706617b4cf84bbbd1b3dd66199b74eba5690ecf614dd8e6cb`。
+   - 对应原始 fileset kernelcache 的 SHA-256 仍为 `fa07057bf34f33af1ec26681ad0c87c13e5aaa548a300740eddb0e92876e5f95`。
+   - 真机首次 KASLR CACHE MISS 不再依赖 libgrabkernel2 在线下载。
 
 ## KRW / ANE 关键地址
 
@@ -143,12 +147,15 @@ HWX 模板：
 
 ### 已完成的构建
 
-- Actions Run：`52087738397`，全部步骤成功。
-- 构建提交：`19a84d32436ecabc1be3e88f24ee6089cb93d4de`。
-- IPA：`Fluidity-iPhone16Pro-27.0.1-unsigned.ipa`，2,255,616 字节。
-- IPA SHA-256：`46b8b12bf9901d62d0b8c17ca70585b544a34f208973d33aa934ed7f00387b37`。
+- 最新 Actions Run：`52088531000`，全部步骤成功。
+- 构建提交：`3993701b854429bb1c40f7b5638c77231ed679cf`。
+- IPA：`Fluidity-iPhone16Pro-27.0.1-unsigned.ipa`，25,631,640 字节。
+- IPA SHA-256：`b540b88c2c41e8dee112ba2c1f1aedadfcc81a3f245724c2588b93c1f722d83b`。
 - 下载后复核：SHA-256 与 Artifact 校验文件一致；可执行文件是 thin Mach-O `arm64e`（CPU subtype `0x80000002`）；两个 subtype 9 HWX 的哈希均一致。
+- `.app` 内已确认存在 `kernelcache.iphone17,1-24A446`，长度和 SHA-256 均与官方提取的 IM4P 一致，压缩载荷位于文件偏移 55，符合当前 KASLR 解析器的读取路径。
 - 不包含 `embedded.mobileprovision`，因此它不是已签名、可直接安装的版本。
+
+真机旧版本曾停在 `Defeating KASLR`，日志为 `could not download the exact-build kernelcache`；本版本针对该失败点改为内置精确镜像。正常的新日志应先出现 `KASLR KERNELCACHE using bundled exact-build image`，随后进入 `KASLR DISCLOSURE starting`。如果仍发生进程闪退，需要结合 `Fluidity-*.ips` 的 Exception、Termination 和崩溃线程继续定位，不能仅凭初始化日志推断崩溃原因。
 
 ## 本地构建与首次验证
 
