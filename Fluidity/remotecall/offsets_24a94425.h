@@ -211,8 +211,6 @@ static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsets24A94425 = {
  * proved stay zero instead of inheriting another SoC's layout.
  */
 static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsetsIPhone17_1_24A446 = {
-    .magic = kKRWDuoRemoteCallOffsetsMagic,
-    .base = UINT64_C(0xfffffff00700c000),
     .allproc = UINT64_C(0xfffffff00b790280),
     .pid_hash_descriptor = UINT64_C(0xfffffff00b834308),
 
@@ -222,7 +220,6 @@ static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsetsIPhone17_1_24A446 =
     .proc_task = 0x768,
     .proc_pid_hash_link = 0xa0,
     .proc_ro = 0x18,
-    .proc_ro_task = 0x8,
     .proc_ro_ucred = 0x30,
 
     .task_map = 0x28,
@@ -232,8 +229,8 @@ static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsetsIPhone17_1_24A446 =
     .task_shared_region_slide = 0x644,
 
     .vm_map_pmap = 0x58,
-    .pmap_root_tte = 0x0,
-    .pmap_root_ttep = 0x8,
+    .pmap_tte = 0x0,
+    .pmap_ttep = 0x8,
     .pmap_min = 0x10,
     .pmap_max = 0x18,
     .pmap_pt_attr = 0x20,
