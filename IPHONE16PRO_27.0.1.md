@@ -147,15 +147,43 @@ HWX 模板：
 
 ### 已完成的构建
 
-- 最新 Actions Run：`52088531000`，全部步骤成功。
-- 构建提交：`3993701b854429bb1c40f7b5638c77231ed679cf`。
-- IPA：`Fluidity-iPhone16Pro-27.0.1-unsigned.ipa`，25,631,640 字节。
-- IPA SHA-256：`b540b88c2c41e8dee112ba2c1f1aedadfcc81a3f245724c2588b93c1f722d83b`。
-- 下载后复核：SHA-256 与 Artifact 校验文件一致；可执行文件是 thin Mach-O `arm64e`（CPU subtype `0x80000002`）；两个 subtype 9 HWX 的哈希均一致。
-- `.app` 内已确认存在 `kernelcache.iphone17,1-24A446`，长度和 SHA-256 均与官方提取的 IM4P 一致，压缩载荷位于文件偏移 55，符合当前 KASLR 解析器的读取路径。
+- 最新 Actions Run：`52090248507`，全部步骤成功。
+- 构建提交：`f5a7b182845136efcee01a47a8c0ed6728f85782`。
+- IPA：`Fluidity-iPhone16Pro-27.0.1-unsigned.ipa`，25,631,847 字节。
+- IPA SHA-256：`62fa2e0237002d73d69f46f144a54662052305c89c93e545c9c408a164e7306b`。
+- 下载后复核：SHA-256 与 Artifact 校验文件一致；可执行文件是 thin Mach-O `arm64e`；两个 subtype 9 HWX 与内置 kernelcache 的哈希均一致；二进制中包含新的 `[*] hold:` 日志和 `kslide_hold_mb` 微调路径。
 - 不包含 `embedded.mobileprovision`，因此它不是已签名、可直接安装的版本。
 
-真机旧版本曾停在 `Defeating KASLR`，日志为 `could not download the exact-build kernelcache`；本版本针对该失败点改为内置精确镜像。正常的新日志应先出现 `KASLR KERNELCACHE using bundled exact-build image`，随后进入 `KASLR DISCLOSURE starting`。如果仍发生进程闪退，需要结合 `Fluidity-*.ips` 的 Exception、Termination 和崩溃线程继续定位，不能仅凭初始化日志推断崩溃原因。
+### 真机日志定位到的闪退原因
+
+上一版（Run `52088531000`）在 iPhone 17,1 / 24A446 真机上的 `Fluidity.log`：
+
+```text
+TARGET iphone17,1-24A446
+templates verified (read/write_max/write_exact/zero64) hwx_subtype=9
+KASLR CACHE MISS
+KASLR KERNELCACHE using bundled exact-build image path=.../Fluidity.app/kernelcache.iphone17,1-24A446
+KASLR DISCLOSURE starting (profile=iphone17,1-24A446, timeout=60s)
+KASLR DISCLOSURE [*] kernelcache ..., 873655 candidate return addresses
+KASLR DISCLOSURE [1] LZFSE stream: ...
+KASLR DISCLOSURE [2] .../lzfse_short_block.1579: ...
+KASLR DISCLOSURE [*] tick source: getloadavg
+KASLR DISCLOSURE [*] memory: 7645 MB RAM, 6540 MB available to this app before jetsam
+```
+
+日志证明：机型/Build 匹配、HWX subtype 9 校验、内置 kernelcache 加载、LZFSE 载体创建、时间源与栈停放全部成功。失败发生在 `memory:` 行之后、`squeeze()`（内存压力 groom）尚未打印 `groom:` 之前。
+
+该 8 GiB 机型上 `os_proc_available_memory()` 报约 6.5 GiB 余量；旧逻辑会分配约 6 GiB 来贴近 jetsam 上限，导致 App 在进入 KASLR 页扫描前被系统 jetsam 终止（表现即转圈后闪退）。这与上游 Fluidity PR #1 及 Terminus PR #34 记录的 8 GiB 设备问题一致。
+
+修复位于 `sources/kaslr/kaslr_slide.c`（移植上游同一方案）：
+
+- `SQ_APP_MARGIN` 从 384 MiB 调整为 640 MiB。
+- 新增 `SQ_HOLD_MAX = 2 GiB`，内存占用预算被限制在 2 GiB。
+- `sustain_thread` 每轮只触碰 4 个 16 MiB 块，间隔 20 ms，避免拖垮内存压缩器。
+- 新增 `Documents/kslide_hold_mb`（256–4096）可在真机上微调占用，无需重编。
+- 启动日志会新增 `[*] hold: X MB of Y MB budget (available Z MB)`。
+
+新版首次运行预期日志会继续出现 `[*] hold:`、`[*] groom:` 以及逐秒的扫描进度；若在 `hold:` 后仍闪退，可把 `Documents/kslide_hold_mb` 示例值试为 `1024` 或 `1536`，并把新的 `Fluidity.log` 或 `JetsamEvent`/`.ips` 发来。
 
 ## 本地构建与首次验证
 
