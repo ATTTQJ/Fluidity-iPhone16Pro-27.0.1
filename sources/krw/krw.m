@@ -885,6 +885,7 @@ static BOOL RelayBytesEqual(NSData *left, NSData *right,
                                error:(NSError **)error;
 - (BOOL)runBulkProbeWithError:(NSError **)error;
 - (BOOL)endBulkReadSessionWithError:(NSError **)error;
+- (BOOL)abortBulkReadSetupWithError:(NSError **)error;
 - (BOOL)performBulkReadSessionTeardownWithError:(NSError **)error;
 - (BOOL)isBulkReadSessionActive;
 - (BOOL)cleanWriteAtAddress:(uint64_t)address
@@ -4022,79 +4023,95 @@ static void KSLideLogToContext(void *opaque, const char *message) {
                          code:84 error:error];
     }
 
+    // Freeze the primary cache BEFORE redirecting the acknowledgement cache.
+    // While the redirect settles, no kernel caller may refresh slot7 and
+    // rewrite its data pointer; a refresh in that window was the only way
+    // the v4 mismatch could overwrite slot7+0x18 with 48 bytes of stats.
+    NSError *freezeError = nil;
+    BOOL freezeLast = [self write64MaxAtAddress:control
+                                          value:UINT64_MAX
+                                          error:&freezeError];
+    BOOL freezeCurrent = freezeLast &&
+        [self write64MaxAtAddress:control + 8 value:0x100
+                            error:&freezeError];
+    if (!freezeCurrent) {
+        NSError *abortError = nil;
+        BOOL cleaned = [self abortBulkReadSetupWithError:&abortError];
+        return [self fail:[NSString stringWithFormat:
+            @"bulk primary-cache freeze failed: %@; cleanup=%@%@",
+            freezeError.localizedDescription ?: @"unknown",
+            cleaned ? @"PASS" : @"FAIL",
+            abortError ? [NSString stringWithFormat:@" (%@)",
+                abortError.localizedDescription] : @""]
+                         code:84 error:error];
+    }
+    usleep(200 * 1000);
+
     _bulkReadAckPointerUncertain = YES;
     KRWModelLoadResult *ackZeroResult = nil;
     KRWModelLoadResult *ackMaxResult = nil;
-    BOOL redirected = NO;
+    BOOL redirectIssued = NO;
     if (UsesComposedExactWrite(_profile) && _profile->zeroMapCount == 1) {
         // H12's carrier returns only after both stores are visible, so its
         // successful zero load can be released as soon as the cache confirms
         // the final pointer.
-        redirected = [self bootstrapWrite64AtAddress:ackControl + 0x18
-                                               value:primaryPointerField
-                                      zeroLoadResult:&ackZeroResult
-                                       maxLoadResult:&ackMaxResult
-                                               error:&ackError];
+        redirectIssued = [self bootstrapWrite64AtAddress:ackControl + 0x18
+                                                   value:primaryPointerField
+                                          zeroLoadResult:&ackZeroResult
+                                           maxLoadResult:&ackMaxResult
+                                                   error:&ackError];
     } else {
         // H18 must retain its bounded settle here: this cache cannot safely
         // observe its own temporarily zero pointer. iPad uses direct exact.
-        redirected = [self write64AtAddress:ackControl + 0x18
-                                      value:primaryPointerField
-                                      error:&ackError];
+        redirectIssued = [self write64AtAddress:ackControl + 0x18
+                                          value:primaryPointerField
+                                          error:&ackError];
     }
     uint64_t observedPointer = 0;
-    if (redirected) {
+    BOOL pointerMatched = NO;
+    if (redirectIssued) {
         _bulkReadAckCurrentData = primaryPointerField;
         _bulkReadAckPointerUncertain = NO;
-        redirected = [self copyBulkReadAcknowledgedPointer:&observedPointer
-                                                     error:&ackError];
-        if (redirected && observedPointer != originalData) {
-            // A previously interrupted session (or a different kernel state)
-            // can leave the primary cache pointed somewhere other than the
-            // profile's data base.  Adopt the observed pointer as this
-            // session's baseline: every read retargets it before a copyout
-            // and teardown restores this observed value, so nothing depends
-            // on the profile value matching the live kernel state.
-            uint64_t observedEnd = 0;
-            BOOL adoptable =
-                IsCanonicalKernelAddress(observedPointer) &&
-                !__builtin_add_overflow(observedPointer,
-                                        (uint64_t)windowSize - 1,
-                                        &observedEnd) &&
-                IsCanonicalKernelAddress(observedEnd);
-            if (adoptable) {
-                [self emit:[NSString stringWithFormat:
-                    @"KBULK ADOPT primary=%@ expected=%@",
-                    Hex64(observedPointer), Hex64(originalData)]];
-                originalData = observedPointer;
-                _bulkReadOriginalData = originalData;
-                _bulkReadCurrentData = originalData;
-            } else {
-                redirected = NO;
-                ackError = [NSError errorWithDomain:KRWErrorDomain code:84
-                    userInfo:@{NSLocalizedDescriptionKey:
-                        [NSString stringWithFormat:
-                            @"acknowledgement cache observed %@ instead of %@",
-                            Hex64(observedPointer), Hex64(originalData)]}];
+        // Strictly accept only the profile data base.  Do NOT adopt an
+        // arbitrary canonical pointer: if the redirect write landed on the
+        // primary slot itself, control+0x18 is canonical and would be
+        // adopted, then a frozen copy would read control bytes or let stats
+        // refresh overwrite them and the next copy would dereference garbage.
+        uint64_t pollStart = mach_absolute_time();
+        NSError *pollError = nil;
+        while (ElapsedMilliseconds(pollStart) <= 1500) {
+            observedPointer = 0;
+            if (![self copyBulkReadAcknowledgedPointer:&observedPointer
+                                                 error:&pollError]) {
+                break;
             }
+            if (observedPointer == originalData) {
+                pointerMatched = YES;
+                break;
+            }
+            usleep(1000);
         }
-        if (!redirected && !ackError) {
-            ackError = [NSError errorWithDomain:KRWErrorDomain code:84
-                userInfo:@{NSLocalizedDescriptionKey:
+        if (!pointerMatched && !ackError) {
+            ackError = pollError ?: [NSError errorWithDomain:KRWErrorDomain
+                code:84 userInfo:@{NSLocalizedDescriptionKey:
                     [NSString stringWithFormat:
                         @"acknowledgement cache observed %@ instead of %@",
                         Hex64(observedPointer), Hex64(originalData)]}];
         }
     }
-    if (!redirected) {
-        NSError *cleanupError = nil;
-        BOOL cleaned = [self endBulkReadSessionWithError:&cleanupError];
+    if (!redirectIssued || !pointerMatched) {
+        [self emit:[NSString stringWithFormat:
+            @"KBULK ACK_MISMATCH issued=%d observed=%@ expected=%@ error=%@",
+            redirectIssued, Hex64(observedPointer), Hex64(originalData),
+            ackError.localizedDescription ?: @"unknown"]];
+        NSError *abortError = nil;
+        BOOL cleaned = [self abortBulkReadSetupWithError:&abortError];
         return [self fail:[NSString stringWithFormat:
             @"bulk acknowledgement-cache redirect failed: %@; cleanup=%@%@",
             ackError.localizedDescription ?: @"unknown",
             cleaned ? @"PASS" : @"FAIL",
-            cleanupError ? [NSString stringWithFormat:@" (%@)",
-                cleanupError.localizedDescription] : @""]
+            abortError ? [NSString stringWithFormat:@" (%@)",
+                abortError.localizedDescription] : @""]
                          code:84 error:error];
     }
     [self releaseObservedLoadResult:ackZeroResult phase:@"ack-pointer-zero"];
@@ -4106,35 +4123,17 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         Hex64(primaryPointerField), _profile->bulkReadAckFlavor,
         _profile->bulkReadAckCount]];
 
-    NSError *freezeError = nil;
-    BOOL freezeLast = [self write64MaxAtAddress:control
-                                          value:UINT64_MAX
-                                          error:&freezeError];
-    BOOL freezeCurrent = freezeLast &&
-        [self write64MaxAtAddress:control + 8 value:0x100
-                            error:&freezeError];
-    if (!freezeCurrent) {
-        NSError *cleanupError = nil;
-        BOOL cleaned = [self endBulkReadSessionWithError:&cleanupError];
-        return [self fail:[NSString stringWithFormat:
-            @"bulk primary-cache freeze failed: %@; cleanup=%@%@",
-            freezeError.localizedDescription ?: @"unknown",
-            cleaned ? @"PASS" : @"FAIL",
-            cleanupError ? [NSString stringWithFormat:@" (%@)",
-                cleanupError.localizedDescription] : @""]
-                         code:84 error:error];
-    }
     NSData *frozen = HostStatisticsCacheCopy(
         _profile->bulkReadFlavor, _profile->bulkReadCount, 1,
         &hostReturn, &hostCount);
     if (!frozen || frozen.length != windowSize) {
-        NSError *cleanupError = nil;
-        BOOL cleaned = [self endBulkReadSessionWithError:&cleanupError];
+        NSError *abortError = nil;
+        BOOL cleaned = [self abortBulkReadSetupWithError:&abortError];
         return [self fail:[NSString stringWithFormat:
             @"bulk frozen-cache check failed kr=0x%x count=%u; cleanup=%@%@",
             hostReturn, hostCount, cleaned ? @"PASS" : @"FAIL",
-            cleanupError ? [NSString stringWithFormat:@" (%@)",
-                cleanupError.localizedDescription] : @""]
+            abortError ? [NSString stringWithFormat:@" (%@)",
+                abortError.localizedDescription] : @""]
                          code:84 error:error];
     }
 
@@ -5813,6 +5812,76 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         @"KBULK PROBE PASS magic=0x%08x repeated=1 qword_write=1 qword_restore=1 buffer_write=1 buffer_restore=1 begin_ms=%llu first_read_ms=%llu next_read_ms=%llu repeat_read_ms=%llu qword_ms=%llu buffer_ms=%llu end_ms=%llu total_ms=%llu",
         magic, beginMs, firstMs, nextMs, repeatMs, qwordMs, bufferMs,
         endMs, ElapsedMilliseconds(totalStart)]];
+    return YES;
+}
+
+- (BOOL)abortBulkReadSetupWithError:(NSError **)error {
+    NSError *localError = nil;
+    BOOL ok = YES;
+    // Restore both cache pointers from the known-good profile baseline.
+    // Primary may have been hit if the acknowledgement redirect went astray;
+    // ack may have been left zeroed or redirected by a partial exact write.
+    ok = [self write64AtAddress:_bulkReadControl + 0x18
+                          value:_bulkReadOriginalData error:&localError];
+    if (ok) {
+        ok = [self write64AtAddress:_bulkReadAckControl + 0x18
+                              value:_bulkReadAckOriginalData error:&localError];
+    }
+    if (ok) {
+        ok = [self zero64AtAddress:_bulkReadAckControl + 8 error:&localError] &&
+             [self zero64AtAddress:_bulkReadAckControl error:&localError];
+    }
+    if (ok) {
+        kern_return_t kr = KERN_FAILURE;
+        mach_msg_type_number_t count = 0;
+        NSData *ackData = HostStatisticsCacheCopy(
+            _profile->bulkReadAckFlavor, _profile->bulkReadAckCount, 1,
+            &kr, &count);
+        if (!ackData || ackData.length !=
+            (size_t)_profile->bulkReadAckCount * sizeof(uint32_t)) {
+            localError = [NSError errorWithDomain:KRWErrorDomain code:86
+                userInfo:@{NSLocalizedDescriptionKey:
+                    [NSString stringWithFormat:
+                        @"bulk abort ack-cache rearm failed kr=0x%x count=%u",
+                        kr, count]}];
+            ok = NO;
+        }
+    }
+    if (ok) {
+        ok = [self zero64AtAddress:_bulkReadControl + 8 error:&localError] &&
+             [self zero64AtAddress:_bulkReadControl error:&localError];
+    }
+    if (ok) {
+        kern_return_t kr = KERN_FAILURE;
+        mach_msg_type_number_t count = 0;
+        NSData *primaryData = HostStatisticsCacheCopy(
+            _profile->bulkReadFlavor, _profile->bulkReadCount, 1,
+            &kr, &count);
+        if (!primaryData || primaryData.length !=
+            (size_t)_profile->bulkReadCount * sizeof(uint32_t)) {
+            localError = [NSError errorWithDomain:KRWErrorDomain code:86
+                userInfo:@{NSLocalizedDescriptionKey:
+                    [NSString stringWithFormat:
+                        @"bulk abort primary-cache rearm failed kr=0x%x count=%u",
+                        kr, count]}];
+            ok = NO;
+        }
+    }
+    _bulkReadSessionActive = NO;
+    _bulkReadAckReady = NO;
+    _bulkReadPointerUncertain = NO;
+    _bulkReadAckPointerUncertain = NO;
+    if (_bulkReadBufferedLogging) {
+        _bulkReadBufferedLogging = NO;
+        [_transport endBufferedJournal];
+    }
+    if (!ok) {
+        return [self fail:[NSString stringWithFormat:
+            @"bulk setup abort failed: %@",
+            localError.localizedDescription ?: @"unknown"]
+                     code:86 error:error];
+    }
+    [self emit:@"KBULK ABORT restored=1 ack_rearmed=1 primary_rearmed=1"];
     return YES;
 }
 
