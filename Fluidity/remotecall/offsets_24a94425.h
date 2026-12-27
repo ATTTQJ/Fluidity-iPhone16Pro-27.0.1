@@ -8,11 +8,12 @@
 #include <sys/sysctl.h>
 
 /*
- * iPhone19,4 / 24A94425 only.
+ * Exact-build RemoteCall layouts for iPhone19,4/24A94425,
+ * iPhone19,2/24A446, iPhone18,1/24B156, and the iPhone17,1/24A446 candidate.
  *
- * Every value below was checked in the exact full-fileset IDA database for
- * kernelcache.release.iPhone19,4.  This table is intentionally separate from
- * the older 24B156 preflight layout.
+ * Every existing value below was checked in its exact full-fileset IDA
+ * database.  The iPhone17,1 candidate is derived independently below and is
+ * intentionally separate from the older 24B156 preflight layout.
  */
 typedef struct {
     uint64_t allproc;
@@ -197,6 +198,78 @@ static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsets24A94425 = {
 };
 
 /*
+ * iPhone17,1 / 24A446 (iPhone 16 Pro, A18 Pro), exact kernel SHA-256
+ * fa07057bf34f33af1ec26681ad0c87c13e5aaa548a300740eddb0e92876e5f95.
+ *
+ * Values were derived from the official kernelcache with independent static
+ * probes.  proc_task=0x768 is confirmed by the child-task creation path,
+ * proc_pid_hash_link=0xa0 by both PID-hash insertion and lookup, and
+ * task_shared_region_slide=0x644 by vm_shared_region_update_task.
+ *
+ * This is an exact-build candidate, not a runtime-validated profile.  Fields
+ * which are not used by the current RemoteCall path and were not independently
+ * proved stay zero instead of inheriting another SoC's layout.
+ */
+static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsetsIPhone17_1_24A446 = {
+    .magic = kKRWDuoRemoteCallOffsetsMagic,
+    .base = UINT64_C(0xfffffff00700c000),
+    .allproc = UINT64_C(0xfffffff00b790280),
+    .pid_hash_descriptor = UINT64_C(0xfffffff00b834308),
+
+    .proc_list_next = 0x0,
+    .proc_name = 0x56d,
+    .proc_pid = 0x60,
+    .proc_task = 0x768,
+    .proc_pid_hash_link = 0xa0,
+    .proc_ro = 0x18,
+    .proc_ro_task = 0x8,
+    .proc_ro_ucred = 0x30,
+
+    .task_map = 0x28,
+    .task_itk_space = 0x310,
+    .task_threads = 0x50,
+    .task_exc_guard = 0x614,
+    .task_shared_region_slide = 0x644,
+
+    .vm_map_pmap = 0x58,
+    .pmap_root_tte = 0x0,
+    .pmap_root_ttep = 0x8,
+    .pmap_min = 0x10,
+    .pmap_max = 0x18,
+    .pmap_pt_attr = 0x20,
+
+    .thread_options = 0xc8,
+    .thread_jop_pid = 0x1d0,
+    .thread_rop_pid = 0x1c8,
+    .thread_machine_flags = 0x100,
+    .thread_machine_cpu_data = 0x1b8,
+    .thread_machine_user_state = 0x110,
+    .thread_machine_kstackptr = 0x150,
+    .thread_ctid = 0x4f0,
+    .thread_mach_exc_os_reason = 0x3b8,
+    .thread_mach_exc_type = 0x3bc,
+    .thread_mach_exc_code = 0x3c0,
+    .thread_mach_exc_subcode = 0x3c8,
+    .thread_mutex_lck_mtx_data = 0x440,
+    .thread_ast = 0x434,
+    .thread_t_tro = 0x418,
+    .thread_task_threads = 0x408,
+
+    .cpu_active_thread = 0x30,
+    .cpu_pending_ast = 0x4c,
+
+    .thread_ro_owner = 0x18,
+    .thread_ro_task = 0x28,
+    .thread_ro_exc_actions = 0x30,
+    .arm_kernel_saved_state_sp = 0x60,
+
+    .ipc_space_table = 0x48,
+    .ipc_entry_object = 0x0,
+    .ipc_entry_size = 0x18,
+    .ipc_port_kobject = 0x50,
+};
+
+/*
  * The iPhone19,2 / 24A446 kernel has the same arm64e.x1 structure layout as
  * iPhone19,4 / 24A94425.  The corresponding code sites are instruction-for-
  * instruction matches at a -0x4000 VM shift.  Only these two late __DATA
@@ -209,6 +282,7 @@ typedef enum {
     KRWDuoRemoteCallTarget24A94425,
     KRWDuoRemoteCallTarget24A446,
     KRWDuoRemoteCallTarget24B156H18,
+    KRWDuoRemoteCallTargetIPhone17_1_24A446,
 } KRWDuoRemoteCallTarget;
 
 static inline int KRWDuoSystemValueEquals(const char *name,
@@ -229,7 +303,10 @@ static inline KRWDuoRemoteCallTarget KRWDuoRemoteCallCurrentTarget(void)
     static dispatch_once_t once;
     static KRWDuoRemoteCallTarget target;
     dispatch_once(&once, ^{
-        if (KRWDuoSystemValueEquals("hw.machine", "iPhone19,4") &&
+        if (KRWDuoSystemValueEquals("hw.machine", "iPhone17,1") &&
+            KRWDuoSystemValueEquals("kern.osversion", "24A446")) {
+            target = KRWDuoRemoteCallTargetIPhone17_1_24A446;
+        } else if (KRWDuoSystemValueEquals("hw.machine", "iPhone19,4") &&
             KRWDuoSystemValueEquals("kern.osversion", "24A94425")) {
             target = KRWDuoRemoteCallTarget24A94425;
         } else if (KRWDuoSystemValueEquals("hw.machine", "iPhone19,2") &&
@@ -249,6 +326,9 @@ static inline const KRWDuoRemoteCallOffsets *
 KRWDuoRemoteCallOffsetsForCurrentTarget(void)
 {
     KRWDuoRemoteCallTarget target = KRWDuoRemoteCallCurrentTarget();
+    if (target == KRWDuoRemoteCallTargetIPhone17_1_24A446) {
+        return &kKRWDuoRemoteCallOffsetsIPhone17_1_24A446;
+    }
     if (target == KRWDuoRemoteCallTarget24A94425) {
         return &kKRWDuoRemoteCallOffsets24A94425;
     }
