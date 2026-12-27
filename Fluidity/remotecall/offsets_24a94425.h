@@ -215,7 +215,7 @@ static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsetsIPhone17_1_24A446 =
     .pid_hash_descriptor = UINT64_C(0xfffffff00b834308),
 
     .proc_list_next = 0x0,
-    .proc_name = 0x56d,
+    .proc_name = 0x55c,
     .proc_pid = 0x60,
     .proc_task = 0x768,
     .proc_pid_hash_link = 0xa0,
@@ -236,9 +236,10 @@ static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsetsIPhone17_1_24A446 =
     .pmap_pt_attr = 0x20,
 
     .thread_options = 0xc8,
-    .thread_jop_pid = 0x1d0,
-    .thread_rop_pid = 0x1c8,
+    .thread_jop_pid = 0x1d8,
+    .thread_rop_pid = 0x1d0,
     .thread_machine_flags = 0x100,
+    .thread_control_port = 0x450,
     .thread_machine_cpu_data = 0x1b8,
     .thread_machine_user_state = 0x110,
     .thread_machine_kstackptr = 0x150,
@@ -249,13 +250,14 @@ static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsetsIPhone17_1_24A446 =
     .thread_mach_exc_subcode = 0x3c8,
     .thread_mutex_lck_mtx_data = 0x440,
     .thread_ast = 0x434,
+    .thread_ipc_active = 0x433,
     .thread_t_tro = 0x418,
     .thread_task_threads = 0x408,
 
     .cpu_active_thread = 0x30,
     .cpu_pending_ast = 0x4c,
 
-    .thread_ro_owner = 0x18,
+    .thread_ro_owner = 0x0,
     .thread_ro_task = 0x28,
     .thread_ro_exc_actions = 0x30,
     .arm_kernel_saved_state_sp = 0x60,
