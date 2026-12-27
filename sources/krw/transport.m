@@ -1238,6 +1238,9 @@ static BOOL KRWDirectLoadClonedModel(
                     KRWAppendLoadJournal([NSString stringWithFormat:
                         @"READ_POST_STORE seq=%lu attempt=%lu tag=%@",
                         (unsigned long)_sequence, (unsigned long)attempt, tag]);
+                    KRWTransportLog([NSString stringWithFormat:
+                        @"KRW TRANSPORT READ_POST_STORE seq=%lu attempt=%lu tag=%@",
+                        (unsigned long)_sequence, (unsigned long)attempt, tag]);
                     break;
                 }
                 if (loaded || caught ||
@@ -1251,11 +1254,26 @@ static BOOL KRWDirectLoadClonedModel(
                     (unsigned long)_sequence, (unsigned long)attempt,
                     (unsigned long)(attempt + 1),
                     (unsigned int)(retryDelayUS / 1000)]);
+                NSString *retryStage =
+                    [loadError.userInfo[@"_ANEErrorLoadStage"]
+                        isKindOfClass:NSNumber.class]
+                    ? [NSString stringWithFormat:@"%u",
+                        (unsigned)[loadError.userInfo[@"_ANEErrorLoadStage"]
+                            unsignedIntValue]]
+                    : @"?";
+                NSString *retryUnderlying =
+                    [loadError.userInfo[@"_ANEErrorUnderlyingStatus"]
+                        isKindOfClass:NSNumber.class]
+                    ? [NSString stringWithFormat:@"%u",
+                        (unsigned)[loadError.userInfo[@"_ANEErrorUnderlyingStatus"]
+                            unsignedIntValue]]
+                    : @"?";
                 KRWTransportLog([NSString stringWithFormat:
-                    @"KRW TRANSPORT LOAD_RETRY seq=%lu attempt=%lu/%lu delay_ms=%u tag=%@ error=%@",
+                    @"KRW TRANSPORT LOAD_RETRY seq=%lu attempt=%lu/%lu delay_ms=%u stage=%@ underlying=%@ tag=%@ error=%@",
                     (unsigned long)_sequence, (unsigned long)attempt,
                     (unsigned long)KRWLoadRetryLimit,
                     (unsigned int)(retryDelayUS / 1000),
+                    retryStage, retryUnderlying,
                     tag ?: @"?", KRWErrorChain(loadError)]);
                 /* Free our own still-loaded programs first so the retry never
                  * competes with our own 1.5 s unload window. */

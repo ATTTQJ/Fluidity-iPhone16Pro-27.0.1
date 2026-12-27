@@ -3595,11 +3595,22 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         _readPrimeOnly ? @"prime-only" : @"frozen", setupMs,
         ElapsedMilliseconds(preflightStart)]];
     uint64_t preflightMs = ElapsedMilliseconds(preflightStart);
+    // Sealed-read profiles complete every kernel read through the stage-4
+    // post-store reject of the read carrier: once that error is returned the
+    // observed value is already in the relay and a second ANE load cannot
+    // improve it. Stop the transport retry loop at the first such reject so
+    // each read costs one load instead of burning the whole 16-attempt
+    // budget (~65 s of backoff and drains per read on iphone17,1-24A446).
+    // Transient failures (stage != 4) still retry exactly as before.
+    [_transport setStopReadRetriesAfterObservedStore:
+        !h12NativeReadCarrier && !_readPrimeOnly &&
+        strcmp(_profile->identifier, "iphone17,1-24A446") == 0];
     NSError *transportError = nil;
     uint64_t carrierStart = mach_absolute_time();
     KRWModelLoadResult *result = [_transport loadModelData:model
         tag:[NSString stringWithFormat:@"read-%016llx", address]
         error:&transportError];
+    [_transport setStopReadRetriesAfterObservedStore:NO];
     uint64_t carrierMs = ElapsedMilliseconds(carrierStart);
 
     kern_return_t copyoutReturn = KERN_FAILURE;
