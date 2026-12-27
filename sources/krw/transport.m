@@ -7,18 +7,33 @@
 #import <objc/message.h>
 #import <stdio.h>
 #import <sys/sysctl.h>
+#import <time.h>
 #import <unistd.h>
 
+static double KRWMonotonicMilliseconds(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+}
+
+/* v10: transport diagnostics go through the KRW logger so they land in
+ * Fluidity.log (fprintf(stderr, ...) is not captured by the app's log file). */
+extern void KRWTransportLog(NSString *line);
+
 static NSString *const KRWTransportErrorDomain = @"com.0xjohnny.krw.transport";
-static const NSUInteger KRWLoadRetryLimit = 12;
-static const NSUInteger KRWPendingUnloadHighWater = 4;
+static const NSUInteger KRWLoadRetryLimit = 16;
+/* v10: the device sometimes only tolerates two of our ANE programs at once
+ * before answering "no ANE resources (transient; retry)" (code 54).  Keep at
+ * most two of our programs loaded at any moment; the retry loop below covers
+ * an even tighter window. */
+static const NSUInteger KRWPendingUnloadHighWater = 2;
 static const useconds_t KRWLoadRetryDelayUS = 400 * 1000;
-static const useconds_t KRWLoadRetryDelayMaxUS = 2500 * 1000;
+static const useconds_t KRWLoadRetryDelayMaxUS = 3000 * 1000;
 
 /* The ANE answers "no ANE resources (transient; retry)" (code 54) while other
  * system ML work or our own unload window occupies the hardware.  Retry with a
- * growing delay (0.4 s, 0.8 s, ... capped at 2.5 s) so a short-lived busy
- * period does not abort the whole exploit; total budget is about 24 s. */
+ * growing delay (0.4 s, 0.8 s, ... capped at 3 s) so a short-lived busy
+ * period does not abort the whole exploit; total budget is about 36 s. */
 static useconds_t KRWLoadRetryDelayForAttempt(NSUInteger attempt) {
     useconds_t delay = KRWLoadRetryDelayUS * (useconds_t)attempt;
     return delay > KRWLoadRetryDelayMaxUS ? KRWLoadRetryDelayMaxUS : delay;
@@ -637,6 +652,15 @@ static BOOL KRWDirectLoadClonedModel(
     }
 
     NSCondition *condition = _unloadCondition;
+    NSUInteger pendingSnapshot = 0;
+    [condition lock];
+    pendingSnapshot = _pendingUnloads;
+    [condition unlock];
+    KRWTransportLog([NSString stringWithFormat:
+        @"KRW TRANSPORT UNLOAD_BEGIN seq=%lu tag=%@ reason=%@ pending=%lu",
+        (unsigned long)ticket.sequence, ticket.tag, reason,
+        (unsigned long)pendingSnapshot]);
+    double unloadStartedMs = KRWMonotonicMilliseconds();
     @autoreleasepool {
         NSError *unloadError = nil;
         BOOL unloaded = NO;
@@ -686,6 +710,12 @@ static BOOL KRWDirectLoadClonedModel(
             [condition unlock];
         }
         if (journalLine) KRWAppendLoadJournal(journalLine);
+        KRWTransportLog([NSString stringWithFormat:
+            @"KRW TRANSPORT UNLOAD_DONE seq=%lu tag=%@ reason=%@ success=%d handle_after=%llu elapsed_ms=%.0f failure=%@",
+            (unsigned long)ticket.sequence, ticket.tag, reason,
+            unloaded, handleAfter,
+            KRWMonotonicMilliseconds() - unloadStartedMs,
+            failure ?: @"none"]);
     }
 }
 
@@ -827,11 +857,11 @@ static BOOL KRWDirectLoadClonedModel(
     NSUInteger initialPending = _pendingUnloads;
     BOOL waited = initialPending >= KRWPendingUnloadHighWater;
     if (waited) {
-        fprintf(stderr,
-            "KRW TRANSPORT THROTTLE state=begin pending=%lu limit=%lu timeout_ms=%llu\n",
+        KRWTransportLog([NSString stringWithFormat:
+            @"KRW TRANSPORT THROTTLE state=begin pending=%lu limit=%lu timeout_ms=%llu",
             (unsigned long)initialPending,
             (unsigned long)KRWPendingUnloadHighWater,
-            (unsigned long long)(timeout * 1000.0));
+            (unsigned long long)(timeout * 1000.0)]);
     }
     while (_pendingUnloads >= KRWPendingUnloadHighWater &&
            _unloadFailureCount == 0) {
@@ -843,10 +873,10 @@ static BOOL KRWDirectLoadClonedModel(
                 [NSString stringWithFormat:
                     @"ANE load admission timed out with %lu pending unloads",
                     (unsigned long)pending]);
-            fprintf(stderr,
-                "KRW TRANSPORT THROTTLE state=timeout pending=%lu limit=%lu\n",
+            KRWTransportLog([NSString stringWithFormat:
+                @"KRW TRANSPORT THROTTLE state=timeout pending=%lu limit=%lu",
                 (unsigned long)pending,
-                (unsigned long)KRWPendingUnloadHighWater);
+                (unsigned long)KRWPendingUnloadHighWater]);
             return NO;
         }
     }
@@ -863,10 +893,10 @@ static BOOL KRWDirectLoadClonedModel(
         return NO;
     }
     if (waited) {
-        fprintf(stderr,
-            "KRW TRANSPORT THROTTLE state=done pending=%lu limit=%lu\n",
+        KRWTransportLog([NSString stringWithFormat:
+            @"KRW TRANSPORT THROTTLE state=done pending=%lu limit=%lu",
             (unsigned long)pending,
-            (unsigned long)KRWPendingUnloadHighWater);
+            (unsigned long)KRWPendingUnloadHighWater]);
     }
     return YES;
 }
@@ -1040,12 +1070,12 @@ static BOOL KRWDirectLoadClonedModel(
             (unsigned long)sequence, (unsigned long)attempt,
             (unsigned long)(attempt + 1),
             (unsigned int)(cloneDelayUS / 1000), tag]);
-        fprintf(stderr,
-            "KRW TRANSPORT LOAD_RETRY path=clone seq=%lu attempt=%lu/%lu delay_ms=%u tag=%s error=%s\n",
+        KRWTransportLog([NSString stringWithFormat:
+            @"KRW TRANSPORT LOAD_RETRY path=clone seq=%lu attempt=%lu/%lu delay_ms=%u tag=%@ error=%@",
             (unsigned long)sequence, (unsigned long)attempt,
             (unsigned long)KRWLoadRetryLimit,
             (unsigned int)(cloneDelayUS / 1000),
-            tag.UTF8String ?: "?", KRWErrorChain(loadError).UTF8String ?: "?");
+            tag ?: @"?", KRWErrorChain(loadError)]);
         usleep(cloneDelayUS);
     }
     uint64_t loadEnded = mach_continuous_time();
@@ -1221,13 +1251,15 @@ static BOOL KRWDirectLoadClonedModel(
                     (unsigned long)_sequence, (unsigned long)attempt,
                     (unsigned long)(attempt + 1),
                     (unsigned int)(retryDelayUS / 1000)]);
-                fprintf(stderr,
-                    "KRW TRANSPORT LOAD_RETRY seq=%lu attempt=%lu/%lu delay_ms=%u tag=%s error=%s\n",
+                KRWTransportLog([NSString stringWithFormat:
+                    @"KRW TRANSPORT LOAD_RETRY seq=%lu attempt=%lu/%lu delay_ms=%u tag=%@ error=%@",
                     (unsigned long)_sequence, (unsigned long)attempt,
                     (unsigned long)KRWLoadRetryLimit,
                     (unsigned int)(retryDelayUS / 1000),
-                    tag.UTF8String ?: "?",
-                    KRWErrorChain(loadError).UTF8String ?: "?");
+                    tag ?: @"?", KRWErrorChain(loadError)]);
+                /* Free our own still-loaded programs first so the retry never
+                 * competes with our own 1.5 s unload window. */
+                [self drainPendingUnloadsWithTimeout:2.0 error:NULL];
                 usleep(retryDelayUS);
             }
             uint64_t loadEnded = mach_continuous_time();
