@@ -21,7 +21,11 @@ static void FluidityLog(NSString *line)
     NSData *data = [[line stringByAppendingString:@"\n"]
         dataUsingEncoding:NSUTF8StringEncoding];
     @try {
-        [handle writeData:data];
+        // Transport diagnostics are logged from the cleanup queue too; keep
+        // concurrent appends from interleaving.
+        @synchronized (handle) {
+            [handle writeData:data];
+        }
     } @catch (__unused NSException *exception) {
     }
 }
