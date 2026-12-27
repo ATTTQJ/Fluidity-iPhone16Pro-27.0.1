@@ -8,6 +8,7 @@ static KRWContext *gContext;
 static krw_log_block_t gLogger;
 static NSString *gLastError = @"";
 static const NSTimeInterval KRWDeinitQuiesceTimeout = 180.0;
+static BOOL KRWSkipsBulkReadSession(void);
 
 static NSRecursiveLock *GlobalLock(void) {
     static NSRecursiveLock *lock;
