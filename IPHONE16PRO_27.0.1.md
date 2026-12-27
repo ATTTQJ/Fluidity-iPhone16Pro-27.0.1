@@ -145,6 +145,23 @@ HWX 模板：
 
 在 GitHub 仓库的 Actions 页面选择 **Build Fluidity IPA → Run workflow** 即可手动编译。推送源码、资源或工作流的修改也会触发。
 
+### H18 双映射 zero 载体修复（v4，当前推荐）
+
+Run `52091243550` 真机后续日志证明：
+
+- KASLR 内存在 2 GiB 上限下成功通过：`hold: 2048 MB ...`、`groom: 0.75s`、`KASLR slide 0x328c4000`、`kernel load address 0xfffffff0398d0000`，并写入 `krw-slide-cache.plist`（后续启动直接 `KASLR CACHE HIT`）。
+- 新失败点是 `zero64 did not reach the pinned post-store failure: loaded=1 handle=... error=none`。原因：此前使用的是单映射 65536 字节 `zero_s9_template.hwx`，在当前 Build 上会成功加载而不是按预期在 store 后拒绝，导致自检不匹配。
+
+修正来源：Terminus 上游 PR #36《Add iPhone17,1 / 24A446 target profile》（commit `01c5542c...`，标注真机 runtime-validated，使用 H17 读载体 + H18 双映射 zero 载体）。
+
+- 换用 `resources/zero_s9_h18.hwx`（81920 字节，SHA-256 `f47201b1cd41ebaa054c83a67688a7b49670194b7fd34c2721673653a415dd6f`）。
+- profile 增加 `KRWCapabilityTransientZeroWrite`、去掉 `KRWCapabilityNoTargetZero`，`zeroTemplate = "zero_s9_h18"`、`zeroMapCount = 2`。
+- 旧的 `zero_s9_template.hwx` 仍随包保留以通过既有工作流校验，但 profile 不再引用它。
+- 最新构建：Run `52091243550` 全部成功；IPA 25,637,493 字节，SHA-256 `899e230df9edf536978c1ce393688e0912080693c8013e97b898d32ebfa1447c`。
+- 已复核：IPA 哈希、thin arm64e、`zero_s9_h18.hwx` 哈希、read_s9 哈希、内置 kernelcache 尺寸与哈希全部一致。
+
+这是当前最新版本。若真机 `zero64` 通过，下一步会进入 `write64_max` / `EXACT_SCRATCH` / KRW conformance 与 RemoteCall 阶段；仍以真机新日志为准。
+
 ### 已完成的构建
 
 - 最新 Actions Run：`52090248507`，全部步骤成功。
