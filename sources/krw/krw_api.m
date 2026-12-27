@@ -215,6 +215,24 @@ int krw_init(krw_log_block_t logger) {
                             @"KRW initialization returned not-ready");
         }
 
+        if (KRWSkipsBulkReadSession()) {
+            uint64_t primaryPointer = 0, ackPointer = 0;
+            NSError *diagError = nil;
+            BOOL primaryOK = [gContext
+                read64AtAddress:0xfffffff00b708230ULL + gContext.slide
+                          value:&primaryPointer error:&diagError];
+            NSError *ackDiagError = nil;
+            BOOL ackOK = [gContext
+                read64AtAddress:0xfffffff00b708168ULL + gContext.slide
+                          value:&ackPointer error:&ackDiagError];
+            [gContext recordAPIEvent:[NSString stringWithFormat:
+                @"KRW_API H17_DIAG primary=%@ expected=%@ ack=%@ ok=%d/%d err=%@",
+                Hex64(primaryPointer),
+                Hex64(0xfffffff00b7f62ccULL + gContext.slide),
+                Hex64(ackPointer), primaryOK, ackOK,
+                diagError.localizedDescription ?: @"none"]];
+        }
+
         if ([NSProcessInfo.processInfo.arguments containsObject:@"--krw-proof"]) {
             int proofStatus = RunProofLocked();
             if (proofStatus != KRWStatusOK) return proofStatus;
@@ -357,6 +375,14 @@ int krw_kreadbuf(uint64_t address, void *output, size_t size) {
     }
 }
 
+// iPhone17,1 / 24A446: the bulk-read acknowledgement redirect corrupts the
+// primary host_statistics64 cache record pointer on this target.  Keep the
+// controller and worker-I/O paths on the verified sealed-read relay instead.
+static BOOL KRWSkipsBulkReadSession(void) {
+    return gContext != nil &&
+        [gContext.profileIdentifier isEqualToString:@"iphone17,1-24A446"];
+}
+
 int krw_kread_bulk_session_begin(void) {
     uint64_t start = mach_absolute_time();
     NSRecursiveLock *lock = GlobalLock();
@@ -365,6 +391,12 @@ int krw_kread_bulk_session_begin(void) {
         if (!gContext.ready) {
             return SetError(KRWStatusNotReady,
                 @"bulk session requested before KRW initialization");
+        }
+        if (KRWSkipsBulkReadSession()) {
+            gLastError = @"";
+            [gContext recordAPIEvent:
+                @"KRW_API bulk_session_begin SKIP profile=iphone17,1-24A446 route=sealed-read"];
+            return KRWStatusOK;
         }
         if ([gContext supportsStableSocketCarrier]) {
             return SetError(KRWStatusInvalidArgument,
@@ -396,6 +428,12 @@ int krw_kread_bulk_session_end(void) {
         if (!gContext) {
             return SetError(KRWStatusNotReady,
                 @"bulk cleanup requested without a context");
+        }
+        if (KRWSkipsBulkReadSession()) {
+            gLastError = @"";
+            [gContext recordAPIEvent:
+                @"KRW_API bulk_session_end SKIP profile=iphone17,1-24A446"];
+            return KRWStatusOK;
         }
         NSError *error = nil;
         if (![gContext endBulkReadSessionWithError:&error]) {
