@@ -3,6 +3,7 @@ name: Build Fluidity IPA
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - 'Fluidity.xcodeproj/**'
       - 'Fluidity/**'
@@ -10,6 +11,10 @@ on:
       - 'resources/**'
       - 'third_party/**'
       - '.github/workflows/build-ipa.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

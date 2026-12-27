@@ -7,6 +7,7 @@
 - 系统：iOS 27.0.1
 - 精确 Build：`24A446`
 - XNU：`xnu-13432.2.10~2`
+- v10 参数：`retry = 16`（最多尝试 16 次），`highwater = 2`（并发上限为 2），退避时间从 400 ms 起，最长 3 s。
 - 状态：**静态推导 candidate；GitHub Intel 云编译已通过，尚未真机验证**
 - 内核 SHA-256：`fa07057bf34f33af1ec26681ad0c87c13e5aaa548a300740eddb0e92876e5f95`
 
