@@ -198,6 +198,16 @@ int krw_init(krw_log_block_t logger) {
         if (!gContext) {
             gContext = [[KRWContext alloc] initWithLogger:gLogger];
         }
+        /* The app calls krw_init twice in a row; the second pass used to
+         * reload all ANE templates for nothing.  An already-ready context
+         * keeps its mappings and templates, so make re-init a no-op. */
+        if (gContext.ready) {
+            gLastError = @"";
+            [gContext recordAPIEvent:[NSString stringWithFormat:
+                @"KRW_API INIT already_ready skip elapsed_ms=%llu",
+                ElapsedMilliseconds(start)]];
+            return KRWStatusOK;
+        }
 
         NSError *error = nil;
         if (![gContext initializeWithError:&error]) {
@@ -216,7 +226,11 @@ int krw_init(krw_log_block_t logger) {
                             @"KRW initialization returned not-ready");
         }
 
-        if (KRWSkipsBulkReadSession()) {
+        /* Diagnostic-only reads: each sealed read costs a full ANE model
+         * chain, so keep them behind --krw-diag instead of burning ANE
+         * resources at every init. */
+        if (KRWSkipsBulkReadSession() &&
+            [NSProcessInfo.processInfo.arguments containsObject:@"--krw-diag"]) {
             uint64_t primaryPointer = 0, ackPointer = 0;
             NSError *diagError = nil;
             BOOL primaryOK = [gContext
