@@ -1,0 +1,158 @@
+# Fluidity：iPhone 16 Pro / iOS 27.0.1 适配报告
+
+## 状态与适用范围
+
+- 设备：iPhone 16 Pro
+- 机型标识：`iPhone17,1`（D93AP，A18 Pro）
+- 系统：iOS 27.0.1
+- 精确 Build：`24A446`
+- XNU：`xnu-13432.2.10~2`
+- 状态：**静态推导 candidate，尚未真机验证**
+- 内核 SHA-256：`fa07057bf34f33af1ec26681ad0c87c13e5aaa548a300740eddb0e92876e5f95`
+
+只会在 `hw.machine=iPhone17,1` 且 `kern.osversion=24A446` 时启用。其他机型、27.0、27.0 beta 或其他 Build 不会共用这张表。
+
+> A18 Pro 的 HWX subtype 9 读取/清零载体目前由静态编译生成，上游明确标记为 hardware untested。地址推导正确不等于 ANE 一定接受载体；首次运行仍可能失败或触发内核 panic。不要把本补丁描述成已稳定支持的版本。
+
+## 修改内容
+
+1. `sources/krw/target_profile.m`
+   - 新增 `iphone17,1-24A446` 的完整 KRWTargetProfile。
+2. `Fluidity/remotecall/offsets_24a94425.h`
+   - 新增精确的机型 + Build 检测。
+   - 新增独立的 RemoteCall 偏移表，不从 arm64e.x1 或其他 SoC 继承未验证布局。
+   - 当前代码不使用且未独立证明的字段保持为零。
+3. `resources/read_s9_template.hwx`、`resources/zero_s9_template.hwx`
+   - 新增 subtype 9 载体。
+4. `Fluidity.xcodeproj/project.pbxproj`
+   - 将两个新 HWX 文件加入 Resources build phase。
+
+## KRW / ANE 关键地址
+
+| 字段 | 值 |
+|---|---:|
+| `staticKernelBase` | `0xfffffff00700c000` |
+| `imageSize` | `0x4994000` |
+| `textExecBase` | `0xfffffff00ab48000` |
+| `textExecProbeSize` | `0x100000` |
+| `traceRingBase` | `0xfffffff00b95ca80` |
+| `traceRingCounter` | `0xfffffff00b974a80` |
+| `scratchBase` / `scratchSize` | `0xfffffff00b971a80` / `0x3000` |
+| `hostVMInfo64ControlBase` | `0xfffffff00b708128` |
+| `hostVMInfo64DataBase` / size | `0xfffffff00b7f6030` / `0x1a0` |
+| `bulkReadControlBase` | `0xfffffff00b708218` |
+| `bulkReadDataBase` | `0xfffffff00b7f62cc` |
+| `bulkReadFlavor` / count | `3` / `4` |
+| `bulkReadAckControlBase` | `0xfffffff00b708150` |
+| `bulkReadAckDataBase` | `0xfffffff00b7f61d0` |
+| `bulkReadAckFlavor` / count | `5` / `12` |
+| `readPostObjectLinkOffset` | `0x2710` |
+| `readSinkLowPlane` / high | `237` / `238` |
+| `writeLowPlane` / high | `93` / `94` |
+| `exactBindVectorOffset` | `0x160` |
+| `hwxCPUSubtype` | `9` |
+| `zeroMapCount` | `1` |
+
+HWX 模板：
+
+| 文件 | 大小 | SHA-256 |
+|---|---:|---|
+| `read_s9_template.hwx` | 65536 | `87ded250e2962d0ca0831c8c9eb0a189481e6522b9f509feba7fcc4625a0ad91` |
+| `write_max_template.hwx` | 81920 | `e42142a4703dc6f575eda8ce3b3044a77a4b35b51b22a731455c3585d188e280` |
+| `write_exact6_template.hwx` | 81920 | `8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636` |
+| `zero_s9_template.hwx` | 65536 | `9c04e4cff00cd8635cbf1cb25544193eb613a52d53461d7d3206fe166ff65cfe` |
+
+已检查：`read_s9` 包含 237/238 平面，`zero_s9` 包含 105/106 平面；写模板会在加载时按现有逻辑从 subtype 7 重定向到 9。
+
+## RemoteCall 偏移
+
+| 字段 | 值 |
+|---|---:|
+| `base` | `0xfffffff00700c000` |
+| `allproc` | `0xfffffff00b790280` |
+| `pid_hash_descriptor` | `0xfffffff00b834308` |
+| `proc_list_next` | `0x0` |
+| `proc_name` | `0x56d` |
+| `proc_pid` | `0x60` |
+| `proc_task` | `0x768` |
+| `proc_pid_hash_link` | `0xa0` |
+| `proc_ro` | `0x18` |
+| `proc_ro_task` | `0x8` |
+| `proc_ro_ucred` | `0x30` |
+| `task_map` | `0x28` |
+| `task_itk_space` | `0x310` |
+| `task_threads` | `0x50` |
+| `task_exc_guard` | `0x614` |
+| `task_shared_region_slide` | `0x644` |
+| `thread_options` | `0xc8` |
+| `thread_jop_pid` | `0x1d0` |
+| `thread_rop_pid` | `0x1c8` |
+| `thread_machine_flags` | `0x100` |
+| `thread_machine_cpu_data` | `0x1b8` |
+| `thread_machine_user_state` | `0x110` |
+| `thread_machine_kstackptr` | `0x150` |
+| `thread_ctid` | `0x4f0` |
+| `thread_mach_exc_os_reason` | `0x3b8` |
+| `thread_mach_exc_type` | `0x3bc` |
+| `thread_mach_exc_code` | `0x3c0` |
+| `thread_mach_exc_subcode` | `0x3c8` |
+| `thread_mutex_lck_mtx_data` | `0x440` |
+| `thread_ast` | `0x434` |
+| `thread_t_tro` | `0x418` |
+| `thread_task_threads` | `0x408` |
+| `thread_ro_owner` | `0x18` |
+| `thread_ro_task` | `0x28` |
+| `thread_ro_exc_actions` | `0x30` |
+| `cpu_active_thread` | `0x30` |
+| `cpu_pending_ast` | `0x4c` |
+| `arm_kernel_saved_state_sp` | `0x60` |
+| `ipc_space_table` | `0x48` |
+| `ipc_entry_object` | `0x0` |
+| `ipc_entry_size` | `0x18` |
+| `ipc_port_kobject` | `0x50` |
+
+代码内另外保留了已推导但当前 RemoteCall 路径未使用的 `vm_map` / `pmap` 字段。其余未证明且未使用字段保持零，后续若新增访问代码，必须先从同一 kernelcache 推导，不能直接复用参考机型。
+
+## 交叉验证证据
+
+- 官方 IPSW 中只提取 `kernelcache.release.iphone17`，没有修改固件。
+- `tools/target_profile.py` 与 `ios-offsets-db` 的静态内核地址一致。
+- `OffsetFinder2/terminus_profile.py` 独立重算的完整 KRW 行与补丁一致。
+- `pinsertchild` 确认 `allproc=0xfffffff00b790280`。
+- 子进程创建路径在 `proc+0x768` 建立 task，确认 `proc_task=0x768`。
+- PID 哈希插入和查找两条独立路径均确认链表节点为 `proc+0xa0`。
+- `vm_shared_region_update_task` 直接读写 `task+0x644`，确认 shared-region slide。
+- `thread_machine_user_state=0x110`、`thread_machine_flags=0x100` 与目标内核的 thread.machine 类型编码及布局探针一致。
+- RemoteCall 当前源码实际消费的 33 个字段全部有目标值。
+- `git diff --check` 通过；Xcode 工程中两个新资源均已登记。
+
+## GitHub 云编译
+
+仓库包含 `.github/workflows/build-ipa.yml`：
+
+- Runner：`xcode-27`；固定 `Xcode 27.2`。
+- `Release / generic iOS / arm64e` 构建，不读取任何 Apple 证书或签名密钥。
+- 构建后检查两个 subtype 9 HWX 文件确实进入 `.app`。
+- Actions Artifact 名：`Fluidity-iPhone16Pro-27.0.1-unsigned`。
+- 产物为未签名 IPA 和对应 SHA-256，保留 14 天；安装前仍需用你自己的侧载/签名工具处理。
+
+在 GitHub 仓库的 Actions 页面选择 **Build Fluidity IPA → Run workflow** 即可手动编译。首次推送包含工作流的提交也会触发。
+
+## 本地构建与首次验证
+
+需要 macOS 和 Xcode（原工程使用 Xcode 27.2 配置），Windows/Linux 无法完成 UIKit/IOKit iOS 构建与签名。
+
+1. 在 macOS 打开 `Fluidity.xcodeproj`，选择自己的开发团队并设置唯一 Bundle ID。
+2. 连接目标 iPhone 16 Pro，确认真机显示为 27.0.1（24A446）。
+3. 先保留 Debug 日志，构建并安装。
+4. 首次只验证 Terminus/KRW 初始化和载体准入；在 KRW 读写与 RemoteCall `getpid` roundtrip 通过前，不要继续动画或长循环。
+5. 若出现 ANE error 59 / `bad program image`，立即停止。该错误可能需要 `h17` / `h17g` compiler-clone transport；本补丁没有加入该传输路径，不能靠改偏移解决。
+6. 若出现地址校验失败、panic 或异常重启，不要重复运行。保留完整日志，并先重新核对 Build 和 kernel 哈希。
+
+## 来源
+
+- Terminus：https://github.com/Revealer-team/Terminus
+- Fluidity：https://github.com/RomashkaTea/Fluidity
+- iOS offsets DB：https://github.com/Ping-2o/ios-offsets-db
+- OffsetFinder2：https://github.com/c22dev/OffsetFinder2
+- 官方固件：https://updates.cdn-apple.com/2026FallFCS/59ffd938-75b6-41e5-af04-f4295ee8aeb3/iPhone17,1_27.0.1_24A446_Restore.ipsw
