@@ -14,7 +14,7 @@ static const NSUInteger KRWLoadRetryLimit = 5;
 static const NSUInteger KRWPendingUnloadHighWater = 4;
 static const useconds_t KRWLoadRetryDelayUS = 400 * 1000;
 static const int64_t KRWUnloadDelayNS = 1500 * NSEC_PER_MSEC;
-static const NSTimeInterval KRWLoadAdmissionTimeout = 30.0;
+static const NSTimeInterval KRWLoadAdmissionTimeout = 180.0;
 static const NSTimeInterval KRWCloneLoadTimeout = 60.0;
 static BOOL gKRWLoadJournalBuffered = NO;
 // The socket bootstrap keeps load records in order and syncs them after each
