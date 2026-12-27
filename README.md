@@ -1,22 +1,18 @@
 # Fluidity
 
 Fluidity is a focused iOS app for tuning SpringBoard's app open/close animation
-speed live. It keeps only the pieces needed from Terminus: the ANE kernel
-exploit, the Duo/x1 RemoteCall transport, and the SpringBoard animation-speed
-settings logic.
+speed live. It uses the Terminus kernel exploit.
 
 ## Supported devices
 
-RemoteCall animation settings are available only on the exact device/build
-pairs with a verified arm64e.x1 offset table:
+Animation settings are available only on the exact device/build
+pairs with a verified offset table:
 
 | Device | iOS version | Build |
 | --- | --- | --- |
 | iPhone Duo (`iPhone19,4`) | 27.1 | `24A94425` |
 | iPhone 18 Pro (`iPhone19,2`) | 27.0.1 | `24A446` |
 | iPhone 17 Pro (`iPhone18,1`) | 27.2.1 | `24B156` |
-
-Unsupported combinations fail closed before applying any changes.
 
 ## Usage
 
