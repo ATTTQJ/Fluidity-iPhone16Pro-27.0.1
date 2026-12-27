@@ -3,6 +3,7 @@
 #import "offsets_24a94425.h"
 
 #import <dlfcn.h>
+#import <errno.h>
 #import <mach/arm/thread_status.h>
 #import <mach/mach.h>
 #import <mach/mach_port.h>
@@ -614,27 +615,72 @@ static BOOL RCResolveProcByName(const char *wanted, uint64_t slide,
     return NO;
 }
 
-static pid_t RCDiscoverProcessPID(const char *wanted) {
+// Resolve a process name to its PID from inside the app sandbox.  The bulk
+// KERN_PROC_ALL table is often denied on current builds, so keep its errno
+// and also probe libproc's proc_name() for each candidate PID.  The caller
+// keeps RCResolveProcByName (allproc walk) as the final fallback.
+static pid_t RCDiscoverProcessPID(const char *wanted, NSString **how) {
+    if (how) *how = @"no-name";
     if (!wanted || !*wanted) return -1;
+    NSString *sysctlNote = nil;
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
     size_t size = 0;
-    if (sysctl(mib, 4, NULL, &size, NULL, 0) != 0 || size == 0) return -1;
-    struct kinfo_proc *procs = malloc(size);
-    if (!procs) return -1;
-    pid_t found = -1;
-    if (sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
-        size_t count = size / sizeof(*procs);
-        for (size_t i = 0; i < count; ++i) {
-            char comm[17] = {0};
-            strncpy(comm, procs[i].kp_proc.p_comm, sizeof(comm) - 1);
-            if (strcmp(comm, wanted) == 0) {
-                found = procs[i].kp_proc.p_pid;
-                break;
+    errno = 0;
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) != 0 || size == 0) {
+        sysctlNote = [NSString stringWithFormat:@"sysctl-size errno=%d", errno];
+    } else {
+        struct kinfo_proc *procs = malloc(size);
+        if (!procs) {
+            sysctlNote = [NSString stringWithFormat:
+                @"sysctl-malloc errno=%d size=%zu", errno, size];
+        } else {
+            errno = 0;
+            if (sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
+                size_t count = size / sizeof(*procs);
+                pid_t found = -1;
+                for (size_t i = 0; i < count; ++i) {
+                    char comm[17] = {0};
+                    strncpy(comm, procs[i].kp_proc.p_comm, sizeof(comm) - 1);
+                    if (strcmp(comm, wanted) == 0) {
+                        found = procs[i].kp_proc.p_pid;
+                        break;
+                    }
+                }
+                if (found > 1) {
+                    free(procs);
+                    if (how) *how = [NSString stringWithFormat:
+                        @"sysctl-all count=%zu", count];
+                    return found;
+                }
+                sysctlNote = [NSString stringWithFormat:
+                    @"sysctl-all-miss count=%zu", count];
+            } else {
+                sysctlNote = [NSString stringWithFormat:
+                    @"sysctl-read errno=%d", errno];
             }
+            free(procs);
         }
     }
-    free(procs);
-    return found;
+    typedef int (*RCProcNameFn)(int, void *, uint32_t);
+    RCProcNameFn procNameFn = (RCProcNameFn)dlsym(RTLD_DEFAULT, "proc_name");
+    if (procNameFn) {
+        for (pid_t pid = 1; pid <= 2048; ++pid) {
+            char name[64] = {0};
+            int length = procNameFn(pid, name, (uint32_t)sizeof(name));
+            if (length > 0 && strcmp(name, wanted) == 0) {
+                if (how) *how = [NSString stringWithFormat:
+                    @"proc_name pid=%d after %@", pid,
+                    sysctlNote ?: @"sysctl-skip"];
+                return pid;
+            }
+        }
+        if (how) *how = [NSString stringWithFormat:
+            @"proc_name-miss after %@", sysctlNote ?: @"sysctl-skip"];
+    } else if (how) {
+        *how = [NSString stringWithFormat:
+            @"no-proc_name after %@", sysctlNote ?: @"sysctl-skip"];
+    }
+    return -1;
 }
 
 static pid_t RCTargetPIDFromArguments(void) {
@@ -2583,9 +2629,12 @@ static BOOL RCRunDuoRemoteCall(const RCDuoAnimSpeedOptions *animOptions,
     if (progress) progress(0);
     pid_t springBoardPID = RCTargetPIDFromArguments();
     if (springBoardPID <= 1) {
-        pid_t discoveredPID = RCDiscoverProcessPID(requestedTargetName);
-        RCLog(logger, @"RC DUO TARGET_PID name=%s pid=%d source=sysctl",
-              requestedTargetName, discoveredPID);
+        NSString *discoveryHow = nil;
+        pid_t discoveredPID = RCDiscoverProcessPID(requestedTargetName,
+                                                    &discoveryHow);
+        RCLog(logger, @"RC DUO TARGET_PID name=%s pid=%d source=%@",
+              requestedTargetName, discoveredPID,
+              discoveryHow ?: @"unknown");
         if (discoveredPID > 1) springBoardPID = discoveredPID;
     } else {
         RCLog(logger, @"RC DUO TARGET_PID name=%s pid=%d source=argument",
