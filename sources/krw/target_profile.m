@@ -19,12 +19,12 @@ static const KRWTargetProfile kProfiles[] = {
             KRWCapabilityBootKCWrite |
             KRWCapabilityUnalignedBufferIO |
             KRWCapabilityExactRelayRestore |
+            KRWCapabilityTransientZeroWrite |
             KRWCapabilityArbitraryMappedRead |
             KRWCapabilityArbitraryMappedWrite |
             KRWCapabilityCrossQwordIO |
             KRWCapabilityCrossPageIO |
             KRWCapabilityNeighborPreserving |
-            KRWCapabilityNoTargetZero |
             KRWCapabilityPersistentLifecycle,
         .staticKernelBase = 0xfffffff00700c000ULL,
         .imageSize = 0x4994000ULL,
@@ -64,11 +64,11 @@ static const KRWTargetProfile kProfiles[] = {
         .exactWriteTemplateSize = 81920,
         .exactWriteTemplateSHA256 =
             "8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636",
-        .zeroTemplate = "zero_s9_template",
-        .zeroTemplateSize = 65536,
+        .zeroTemplate = "zero_s9_h18",
+        .zeroTemplateSize = 81920,
         .zeroTemplateSHA256 =
-            "9c04e4cff00cd8635cbf1cb25544193eb613a52d53461d7d3206fe166ff65cfe",
-        .zeroMapCount = 1,
+            "f47201b1cd41ebaa054c83a67688a7b49670194b7fd34c2721673653a415dd6f",
+        .zeroMapCount = 2,
     },
     {
         .identifier = "ipad16,1-24B156",
