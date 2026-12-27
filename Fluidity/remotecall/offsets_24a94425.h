@@ -7,6 +7,13 @@
 #include <string.h>
 #include <sys/sysctl.h>
 
+extern uint64_t TerminusResolvedAllproc;
+extern uint64_t TerminusResolvedPidHashDescriptor;
+extern uint64_t TerminusResolvedPlatformTaskPolicy;
+extern uint32_t TerminusResolvedProcTaskOffset;
+extern uint32_t TerminusResolvedThreadTROOffset;
+extern uint32_t TerminusResolvedThreadROTaskOffset;
+
 /*
  * Exact-build RemoteCall layouts for iPhone19,4/24A94425,
  * iPhone19,2/24A446, iPhone18,1/24B156, and the iPhone17,1/24A446 candidate.
@@ -326,7 +333,33 @@ KRWDuoRemoteCallOffsetsForCurrentTarget(void)
 {
     KRWDuoRemoteCallTarget target = KRWDuoRemoteCallCurrentTarget();
     if (target == KRWDuoRemoteCallTargetIPhone17_1_24A446) {
-        return &kKRWDuoRemoteCallOffsetsIPhone17_1_24A446;
+        static dispatch_once_t once;
+        static KRWDuoRemoteCallOffsets offsets;
+        dispatch_once(&once, ^{
+            offsets = kKRWDuoRemoteCallOffsetsIPhone17_1_24A446;
+        });
+        /* iPhone17,1 / 24A446 overlay (ported from upstream PR #1): the live
+         * kernel resolves proc_task and thread_ro->tro_task at runtime, and
+         * any resolved global overrides the static table value. */
+        if (TerminusResolvedAllproc) {
+            offsets.allproc = TerminusResolvedAllproc;
+        }
+        if (TerminusResolvedPidHashDescriptor) {
+            offsets.pid_hash_descriptor = TerminusResolvedPidHashDescriptor;
+        }
+        if (TerminusResolvedPlatformTaskPolicy) {
+            offsets.platform_task_policy = TerminusResolvedPlatformTaskPolicy;
+        }
+        if (TerminusResolvedProcTaskOffset) {
+            offsets.proc_task = TerminusResolvedProcTaskOffset;
+        }
+        if (TerminusResolvedThreadTROOffset) {
+            offsets.thread_t_tro = TerminusResolvedThreadTROOffset;
+        }
+        if (TerminusResolvedThreadROTaskOffset) {
+            offsets.thread_ro_task = TerminusResolvedThreadROTaskOffset;
+        }
+        return &offsets;
     }
     if (target == KRWDuoRemoteCallTarget24A94425) {
         return &kKRWDuoRemoteCallOffsets24A94425;
