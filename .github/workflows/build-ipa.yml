@@ -1,0 +1,80 @@
+name: Build Fluidity IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Fluidity.xcodeproj/**'
+      - 'Fluidity/**'
+      - 'sources/**'
+      - 'resources/**'
+      - 'third_party/**'
+      - '.github/workflows/build-ipa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Verify Xcode 27.2 toolchain
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Verify exact target resources
+        run: |
+          set -euo pipefail
+          shasum -a 256 -c - <<'CHECKSUMS'
+          87ded250e2962d0ca0831c8c9eb0a189481e6522b9f509feba7fcc4625a0ad91  resources/read_s9_template.hwx
+          9c04e4cff00cd8635cbf1cb25544193eb613a52d53461d7d3206fe166ff65cfe  resources/zero_s9_template.hwx
+          CHECKSUMS
+
+      - name: Build Release without signing
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project Fluidity.xcodeproj \
+            -scheme Fluidity \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            DEVELOPMENT_TEAM=''
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          app_dir="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Fluidity.app"
+          test -d "$app_dir"
+          test -f "$app_dir/Fluidity"
+          test -f "$app_dir/read_s9_template.hwx"
+          test -f "$app_dir/zero_s9_template.hwx"
+          mkdir -p "$RUNNER_TEMP/package/Payload"
+          cp -R "$app_dir" "$RUNNER_TEMP/package/Payload/"
+          cd "$RUNNER_TEMP/package"
+          zip -qry Fluidity-iPhone16Pro-27.0.1-unsigned.ipa Payload
+          shasum -a 256 Fluidity-iPhone16Pro-27.0.1-unsigned.ipa \
+            > Fluidity-iPhone16Pro-27.0.1-unsigned.ipa.sha256
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fluidity-iPhone16Pro-27.0.1-unsigned
+          path: |
+            ${{ runner.temp }}/package/Fluidity-iPhone16Pro-27.0.1-unsigned.ipa
+            ${{ runner.temp }}/package/Fluidity-iPhone16Pro-27.0.1-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14
